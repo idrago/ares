@@ -1,12 +1,10 @@
-import { Component, createSignal, Show } from "solid-js";
-import { prefixStr, setIntegratedHelp, testsuiteName } from "./App";
-import { currentTheme, doChangeTheme } from "./Theme";
+import { Component, Show } from "solid-js";
+import { prefixStr, setIntegratedHelp, setShowSettings, testsuiteName } from "./App";
+import { cycleTheme, themeMode } from "./Theme";
 import { continueExecution, nextStep, quitDebug, reverseStep, run, runTestSuite, singleStep, startDebug, state } from "./EmulatorStore";
-import { githubLight } from "./GithubTheme";
 import { moodleBuild } from "./BuildOptions";
-export const [ThemeIcon, setThemeIcon] = createSignal(getDefaultIcon())
 
-// to rebuild font.woff2, download https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,200,0,0&icon_names=arrow_forward,close,dark_mode,folder_open,help,night_sight_auto,play_circle,resume,save,step_into,step_over,stop,sunny,undo
+// to rebuild font.woff2, download https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,200,0,0&icon_names=arrow_forward,close,dark_mode,folder_open,help,night_sight_auto,play_circle,resume,save,settings,step_into,step_over,stop,sunny,undo
 
 export const EditorToolbar: Component<{ textGetter: () => string, setText: (s: string) => void }> = (props) => {
     return (
@@ -20,30 +18,37 @@ export const EditorToolbar: Component<{ textGetter: () => string, setText: (s: s
 
                 <div class="flex items-center gap-0.5">
                     <ToolbarBtn
-                        class="theme-bg"
+                        class="bg-base0"
                         icon="help"
                         title="Show integrated help"
                         onClick={() => setIntegratedHelp(true)}
                     />
 
                     <ToolbarBtn
-                        class="theme-bg"
-                        icon={ThemeIcon()}
+                        class="bg-base0"
+                        icon={themeMode() == "system" ? "night_sight_auto" : themeMode() == "light" ? "sunny" : "dark_mode"}
                         title="Change theme"
-                        onClick={() => doChangeTheme(ThemeIcon())}
+                        onClick={() => cycleTheme()}
+                    />
+
+                    <ToolbarBtn
+                        class="bg-base0"
+                        icon="settings"
+                        title="Settings"
+                        onClick={() => setShowSettings(true)}
                     />
 
                     <div class="w-px h-5 theme-separator mx-1"></div>
 
                     <ToolbarBtn
-                        class="theme-bg"
+                        class="bg-base0"
                         icon="save"
                         title="Save"
                         disabled={moodleBuild}
                         onClick={() => doSave(props.textGetter())} />
 
                     <ToolbarBtn
-                        class="theme-bg"
+                        class="bg-base0"
                         icon="folder_open"
                         title="Open file"
                         disabled={moodleBuild}
@@ -53,7 +58,7 @@ export const EditorToolbar: Component<{ textGetter: () => string, setText: (s: s
 
                     <Show when={testsuiteName}>
                         <ToolbarBtn
-                            class="theme-bg"
+                            class="bg-base0"
                             icon="play_circle"
                             title={`Run tests (${prefixStr}-R)`}
                             onClick={() => runTestSuite(props.textGetter())}
@@ -61,13 +66,13 @@ export const EditorToolbar: Component<{ textGetter: () => string, setText: (s: s
                     </Show>
                     <Show when={!testsuiteName}>
                         <ToolbarBtn
-                            class="theme-bg"
+                            class="bg-base0"
                             icon="play_circle"
                             title={`Run (${prefixStr}-R)`}
                             onClick={() => run(props.textGetter())}
                         />
                         <ToolbarBtn
-                            class="theme-bg"
+                            class="bg-base0"
                             icon="arrow_forward"
                             title={`Debug (${prefixStr}-D)`}
                             onClick={() => startDebug(props.textGetter())}
@@ -76,35 +81,35 @@ export const EditorToolbar: Component<{ textGetter: () => string, setText: (s: s
                 </div>
             </div>
             <Show when={state.status == "debug" ? state : null}>{debugRuntime => <>
-                <div class="font-semibold text-sm pl-2 py-1 flex items-center gap-2 theme-bg-debugging pr-1">
+                <div class="font-semibold text-sm pl-2 py-1 flex items-center gap-2 bg-debugging pr-1">
                     <span>Debugging mode, exit it to edit text</span>
                     <div class="flex-grow"></div>
                     <ToolbarBtn
-                        class="theme-bg-debugging"
+                        class="bg-debugging"
                         icon="step_into"
                         title={`Step into (${prefixStr}-S)`}
                         onClick={() => singleStep()}
                     />
                     <ToolbarBtn
-                        class="theme-bg-debugging"
+                        class="bg-debugging"
                         icon="step_over"
                         title={`Step over/Next (${prefixStr}-N)`}
                         onClick={() => nextStep()}
                     />
                     <ToolbarBtn
-                        class="theme-bg-debugging"
+                        class="bg-debugging"
                         icon="resume"
                         title={`Continue (${prefixStr}-C)`}
                         onClick={() => continueExecution()}
                     />
                     <ToolbarBtn
-                        class="theme-bg-debugging"
+                        class="bg-debugging"
                         icon="undo"
                         title={`Reverse step (${prefixStr}-Z)`}
                         onClick={() => reverseStep()}
                     />
                     <ToolbarBtn
-                        class="theme-bg-debugging"
+                        class="bg-debugging"
                         icon="stop"
                         title={`Exit debugging (${prefixStr}-X)`}
                         onClick={() => quitDebug()}
@@ -116,7 +121,7 @@ export const EditorToolbar: Component<{ textGetter: () => string, setText: (s: s
     );
 };
 
-function doSave(content: string) {
+export function doSave(content: string) {
     const blob = new Blob([content], { type: "text/plain" });
 
     const link = document.createElement("a");
@@ -154,19 +159,12 @@ function doOpen(setText: (s: string) => void) {
     openFile().then(setText)
 }
 
-function getDefaultIcon(): string {
-    const savedTheme = localStorage.getItem("theme");
-    if (savedTheme && savedTheme == "System") {
-        return "night_sight_auto";
-    }
-    return currentTheme() == githubLight ? "sunny" : "dark_mode";
-}
 
 const ToolbarBtn: Component<{ class: string, icon: string; title: string; disabled?: boolean; onClick: () => void }> = (props) => (
     <button
         on:click={props.onClick}
         disabled={props.disabled}
-        class={props.class + (props.disabled ? " cursor-not-allowed opacity-40" : " cursor-pointer theme-bg-hover theme-bg-active") + " flex items-center justify-center w-7 h-7 material-symbols-outlined"}
+        class={props.class + (props.disabled ? " cursor-not-allowed opacity-40" : " cursor-pointer hover:bg-button-hover active:bg-button-active") + " flex items-center justify-center w-7 h-7 material-symbols-outlined"}
         style={{ "font-size": "26px" }}
         title={props.title}
     >
