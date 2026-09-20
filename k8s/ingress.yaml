@@ -4,7 +4,12 @@ metadata:
   name: ares
   namespace: ares
 spec:
-  ingressClassName: nginx
+  # traefik, not nginx: this cluster runs Traefik (RKE2's rke2-traefik) as the
+  # only, and default, ingress class. This file said `nginx` while the live
+  # object carried no class at all and was served by Traefik as the default, so
+  # applying it as it was would have pointed the Ingress at a controller that
+  # does not exist here and taken the site down.
+  ingressClassName: traefik
   rules:
     - host: archelab.idrago.org
       http:

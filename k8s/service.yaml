@@ -8,5 +8,9 @@ spec:
   selector:
     app: ares
   ports:
-    - port: 80
-      targetPort: 80
+    # The Service keeps port 80; the pod listens on 8080 because it runs
+    # unprivileged (see nginx.conf). The Ingress refers to port 80 and does
+    # not change.
+    - name: http
+      port: 80
+      targetPort: http
