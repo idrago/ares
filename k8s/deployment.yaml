@@ -34,7 +34,7 @@ spec:
           # Pinned, not :latest — this tag is the commit the running image was
           # built from, and it is the same digest :latest points at today. A
           # moving tag makes "what is running" unanswerable.
-          image: mc1-bigdata.polito.it:5001/polismartdata/ares:f021fc2
+          image: mc1-bigdata.polito.it:5001/polismartdata/ares:16d894a
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
