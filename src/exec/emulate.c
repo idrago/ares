@@ -375,11 +375,17 @@ static bool emulate_compressed(AresState *g, u16 inst) {
             u32 rd = extr(inst, 11, 7);
             i32 nzimm = c_imm6(inst);
             if (rd == 0) {
-                if (nzimm != 0) return false;
+                if (nzimm != 0) {  // HINT
+                    g->pc += 2;
+                    return true;
+                }
                 g->pc += 2;
                 return true;
             }
-            if (nzimm == 0) return false;
+            if (nzimm == 0) {  // HINT
+                g->pc += 2;
+                return true;
+            }
             if (!callsan_can_load(g, rd)) return true;
 
             g->regs[rd] += nzimm;
@@ -398,8 +404,10 @@ static bool emulate_compressed(AresState *g, u16 inst) {
         }
         if (funct3 == 0b010) {  // c.li
             u32 rd = extr(inst, 11, 7);
-            if (rd == 0) return false;
-
+            if (rd == 0) {  // HINT
+                g->pc += 2;
+                return true;
+            }
             g->regs[rd] = c_imm6(inst);
             g->pc += 2;
             g->reg_written = rd;
@@ -421,8 +429,12 @@ static bool emulate_compressed(AresState *g, u16 inst) {
             }
 
             i32 nzimm = c_imm6(inst);
-            if (rd == 0 || nzimm == 0) return false;
-            g->regs[rd] = (u32)(nzimm << 12);
+            if (nzimm == 0) return false;
+            if (rd == 0) {  // HINT
+                g->pc += 2;
+                return true;
+            }
+            g->regs[rd] = ((u32)nzimm) << 12;
             g->pc += 2;
             g->reg_written = rd;
             callsan_store(g, rd);
@@ -435,7 +447,11 @@ static bool emulate_compressed(AresState *g, u16 inst) {
             if (funct2 == 0b00 || funct2 == 0b01) {  // c.srli / c.srai
                 if (extr(inst, 12, 12) != 0) return false;
                 u32 shamt = extr(inst, 6, 2);
-                if (shamt == 0) return false;
+                if (shamt == 0) {  // HINT
+                    g->pc += 2;
+                    return true;
+                }
+
                 if (!callsan_can_load(g, rd)) return true;
 
                 if (funct2 == 0b00) g->regs[rd] >>= shamt;
@@ -493,7 +509,10 @@ static bool emulate_compressed(AresState *g, u16 inst) {
             if (extr(inst, 12, 12) != 0) return false;
             u32 rd = extr(inst, 11, 7);
             u32 shamt = extr(inst, 6, 2);
-            if (rd == 0 || shamt == 0) return false;
+            if (rd == 0 || shamt == 0) {  // HINT
+                g->pc += 2;
+                return true;
+            }
             if (!callsan_can_load(g, rd)) return true;
 
             g->regs[rd] <<= shamt;
@@ -519,7 +538,10 @@ static bool emulate_compressed(AresState *g, u16 inst) {
                     g->pc = g->regs[rd] & ~1u;
                     return true;
                 }
-                if (rd == 0) return false;
+                if (rd == 0) {  // HINT
+                    g->pc += 2;
+                    return true;
+                }
                 if (!callsan_can_load(g, rs2)) return true;
 
                 g->regs[rd] = g->regs[rs2];
@@ -528,7 +550,6 @@ static bool emulate_compressed(AresState *g, u16 inst) {
                 callsan_store(g, rd);
                 return true;
             }
-
             if (rs2 == 0) {
                 if (rd == 0) {  // c.ebreak
                     g->got_breakpoint = 1;
@@ -545,8 +566,10 @@ static bool emulate_compressed(AresState *g, u16 inst) {
                 callsan_call(g);
                 return true;
             }
-
-            if (rd == 0) return false;
+            if (rd == 0) {  // HINT
+                g->pc += 2;
+                return true;
+            }
             if (!callsan_can_load(g, rd)) return true;
             if (!callsan_can_load(g, rs2)) return true;
 
@@ -578,6 +601,7 @@ void emulate(AresState *g) {
         if (pending != 0) {
             int intno = __builtin_ctz(pending);
             emulator_deliver_interrupt(g, CAUSE_INTERRUPT | intno);
+            return;
         }
     }
 
@@ -655,7 +679,7 @@ void emulate(AresState *g) {
     }
 
     // JALR
-    if (opcode == 0b1100111) {
+    if (opcode == 0b1100111 && funct3 == 0b000) {
         if (!callsan_can_load(g, rs1)) return;
         callsan_store(g, rd);
         *D = g->pc + 4;
@@ -781,7 +805,8 @@ void emulate(AresState *g) {
         else if (funct3 == 0b101 && funct7 == 32) *D = (i32)S1 >> shamt;  // SRA
         else if (funct3 == 0b110 && funct7 == 0) *D = S1 | S2;            // OR
         else if (funct3 == 0b111 && funct7 == 0) *D = S1 & S2;            // AND
-        else if (funct3 == 0b000 && funct7 == 1) *D = (i32)S1 * (i32)S2;  // MUL
+        else if (funct3 == 0b000 && funct7 == 1)
+            *D = (u32)((u32)S1 * (u32)S2);  // MUL
         else if (funct3 == 0b001 && funct7 == 1)
             *D = ((i64)(i32)S1 * (i64)(i32)S2) >> 32;  // MULH
         else if (funct3 == 0b010 && funct7 == 1)
@@ -802,6 +827,12 @@ void emulate(AresState *g) {
         callsan_store(g, rd);
         return;
     }
+
+    if (opcode == 0b0001111) {  // FENCE
+        g->pc += 4;
+        return;
+    }
+
     // SYSTEM instructions
     if (opcode == 0x73) {
         if (funct3 == 0b000 && itype == 0) {
@@ -1490,10 +1521,12 @@ void emulator_enter_kernel(AresState *g) {
 
 void emulator_leave_kernel(AresState *g) { g->privilege_level = PRIV_USER; }
 
+// NOTE: intno must be < 32
 void emulator_interrupt_set_pending(AresState *g, u32 intno) {
     g->csr[CSR_MIP] |= 1u << intno;
 }
 
+// NOTE: intno must be < 32
 void emulator_interrupt_clear_pending(AresState *g, u32 intno) {
     g->csr[CSR_MIP] &= ~(1u << intno);
 }
