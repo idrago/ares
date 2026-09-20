@@ -1,4 +1,5 @@
 import { createEffect, createRoot, createSignal, onCleanup } from "solid-js";
+import { moodleBuild } from "./BuildOptions";
 
 export const themeList = {
 	light: [
@@ -16,6 +17,12 @@ export const themeList = {
 		{ name: "rose-pine-moon", nameUser: "Rosé Pine Moon" },
 	]
 };
+
+// a custom theme can only enter through a file import, which the Moodle build does not offer
+if (moodleBuild) {
+	themeList.light = themeList.light.filter(t => t.name !== "custom-light");
+	themeList.dark = themeList.dark.filter(t => t.name !== "custom-dark");
+}
 
 export const [lightTheme, setLightTheme] = createSignal(getTheme("light"));
 export const [darkTheme, setDarkTheme] = createSignal(getTheme("dark"));
@@ -101,7 +108,7 @@ export function appendCustomTheme(content: string, suffix: string) {
 }
 
 export function getCustomTheme(mode: "light" | "dark") {
-	let custom = localStorage.getItem("custom_theme_" + mode);
+	let custom = moodleBuild ? null : localStorage.getItem("custom_theme_" + mode);
 	if (custom !== null && custom !== "") {
 		appendCustomTheme(custom, mode);
 	} else {

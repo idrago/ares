@@ -1,6 +1,7 @@
 import {Component, createSignal, For, Show} from "solid-js";
 import {appendCustomTheme, cssVarNames, darkTheme, lightTheme, setTheme, themeList} from "./Theme";
 import {Modal} from "./Modal";
+import {moodleBuild} from "./BuildOptions";
 
 export const Settings: Component<{ close: () => void }> = (props) => {
     const [selection, setSelection] = createSignal(0);
@@ -148,6 +149,8 @@ export const Settings: Component<{ close: () => void }> = (props) => {
                                      xmlns="http://www.w3.org/2000/svg" height="24px" viewBox="0 -960 960 960" width="24px" fill="currentColor"><path d="M480-344 240-584l56-56 184 184 184-184 56 56-240 240Z" /></svg>
                                 </div>
                         </div>
+                        {/* file input: disabled in the Moodle build, which allows no file I/O */}
+                        <Show when={!moodleBuild}>
                         <div class="flex flex-row justify-between gap-1 ml-[2%] mr-[2%]">
                             <p class="theme-fg text-lg font-bold self-center">custom light theme</p>
                             <div class="flex items-center gap-3">
@@ -182,6 +185,7 @@ export const Settings: Component<{ close: () => void }> = (props) => {
                                 />
                             </div>
                         </div>
+                        </Show>
                         <div
                             class={(displayError() ? "flex" : "hidden") + " flex-row flex-wrap p-4 mb-4 gap-1 border-dashed border-2 border-regtable-special"}>
                             <span class="text-xl font-bold text-regtable-special">Error!</span>
