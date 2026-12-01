@@ -5,9 +5,22 @@ import App from './App';
 import { WasmInterface } from './core/RiscV';
 import { Emulator, TestData } from './core/EmulatorState';
 import wasmUrl from "./main.wasm?url";
-import { getTestSuiteName } from './BuildOptions';
+import { getTestSuiteName, moodleBuild } from './BuildOptions';
 
 const root = document.getElementById('root');
+
+// Moodle build: reject files dragged onto the page. CodeMirror's default drop
+// handler reads dropped files into the editor; the browser default opens them.
+if (moodleBuild) {
+  const rejectFileDrag = (event: DragEvent) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "none";
+  };
+  window.addEventListener("dragover", rejectFileDrag, true);
+  window.addEventListener("drop", rejectFileDrag, true);
+}
 
 export async function fetchTestData(): Promise<TestData | null> {
   const testsuiteName = getTestSuiteName();
