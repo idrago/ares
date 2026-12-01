@@ -54,7 +54,7 @@ interface WasmExports {
 
   // Core functions
   emulate: (g: number) => void;
-  assemble: (g: number, offset: number, len: number, allow_externs: boolean) => void;
+  assemble: (g: number, offset: number, len: number, object: boolean) => void;
   pc_to_label: (g: number, pc: number) => void;
   get_addr_from_line: (g: number, address: number) => void;
   get_line_from_pc: (g: number) => number;
@@ -378,6 +378,9 @@ export class WasmInterface {
           this.textBuffer += `CallSan: ${regname} is caller-saved: value is not preserved across a call.\n`;
           this.textBuffer += "In the RISC-V ABI, a0-a7 and t0-t6 may be overwritten by the called function.\n";
           this.textBuffer += "Hint: S registers are preserved across a call\n";
+          break;
+        case 14:
+          this.textBuffer += `CallSan: Stack pointer resides outside the stack region bounds.\n`;
           break;
         default:
           this.textBuffer += `ERROR${errorType}: ${pcString} ${runtimeParam1.toString(16)}\n`;

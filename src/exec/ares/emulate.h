@@ -34,27 +34,26 @@
 #define CAUSE_SUPERVISOR_EXTERNAL (CAUSE_INTERRUPT | 9)
 #define CAUSE_MACHINE_EXTERNAL (CAUSE_INTERRUPT | 11)
 
-extern export u32 g_regs[32];
-extern export u32 g_csr[4096];
-extern export u32 g_pc;
-
-extern export u32 g_runtime_error_params[2];
-extern export Error g_runtime_error_type;
-
 void emulator_enter_kernel(AresState *g);
 void emulator_leave_kernel(AresState *g);
 u32 LOAD(AresState *g, u32 addr, int size, bool *err);
 void STORE(AresState *g, u32 addr, u32 val, int size, bool *err);
 void emulator_deliver_interrupt(AresState *g, u32 cause);
 void emulator_init(AresState *g);
+void emulator_exit(AresState *g, int code);
 void emulator_interrupt_set_pending(AresState *g, u32 intno);
 void emulator_interrupt_clear_pending(AresState *g, u32 intno);
 size_t disassemble(u32 inst, char *buf, size_t buflen);
 
-typedef struct PcrelHiReloc {
-    u32 label_addr;
-    u32 dest_addr;
+typedef struct {
+    Section *section;
+    u32 addr;
+    u32 value;
+    const char *sym;
+    size_t sym_len;
+    size_t local_label_idx;
 } PcrelHiReloc;
+
 ARES_ARRAY_TYPE(PcrelHiReloc);
 
 typedef struct {
@@ -73,7 +72,6 @@ typedef struct AresState {
     Section *text, *data, *stack, *kernel_text, *kernel_data, *mmio;
 
     ARES_ARRAY(SectionPtr) sections;
-    ARES_ARRAY(Extern) externs;
     ARES_ARRAY(LabelData) labels;
     ARES_ARRAY(Global) globals;
     ARES_ARRAY(LocalLabel) local_labels;
@@ -90,7 +88,7 @@ typedef struct AresState {
     u32 runtime_error_params[2];
     Error runtime_error_type;
 
-    bool allow_externs;
+    bool object;
 
     u32 reg_bitmap;
     u32 reg_bitmap_ever_written;

@@ -2,7 +2,6 @@
 
 #include "ares/callsan.h"
 #include "ares/core.h"
-#include "ares/dev.h"
 
 static size_t i32_to_str(i32 val, char buf[12]);
 
@@ -66,73 +65,42 @@ u8 *emulator_get_addr(AresState *g, u32 addr, int size, Section **out_sec) {
 }
 
 u32 LOAD(AresState *g, u32 addr, int size, bool *err) {
-    Section *mem_sec;
-    u8 *mem = emulator_get_addr(g, addr, size, &mem_sec);
-
-    if (!mem_sec || !mem_sec->read ||
-        (mem_sec->super && g->privilege_level == PRIV_USER)) {
-        *err = true;
-        return 0;
-    }
-
-    if (mem_sec->base == MMIO_BASE) {
-        u32 ret = 0;
-        *err = !mmio_read(g, addr - MMIO_BASE, size, &ret);
-        return ret;
-    } else if (!mem) {
-        *err = true;
-        return 0;
-    }
-
-    u32 ret = 0;
-    if (size == 1) {
-        ret = mem[0];
-    } else if (size == 2) {
-        ret = mem[0];
-        ret |= ((u32)mem[1]) << 8;
-    } else if (size == 4) {
-        ret = mem[0];
-        ret |= ((u32)mem[1]) << 8;
-        ret |= ((u32)mem[2]) << 16;
-        ret |= ((u32)mem[3]) << 24;
-    } else assert(!"Invalid size");
-    *err = false;
-    return ret;
+    Section *sec;
+    u8 *mem = emulator_get_addr(g, addr, size, &sec);
+    *err =
+        !mem || !sec->read || (sec->super && g->privilege_level == PRIV_USER);
+    u32 value = 0;
+    if (!*err) ares_buf_read(mem, size, &value);
+    return value;
 }
 
 void STORE(AresState *g, u32 addr, u32 val, int size, bool *err) {
     g->mem_written_len = size;
     g->mem_written_addr = addr;
 
-    Section *mem_sec;
-    u8 *mem = emulator_get_addr(g, addr, size, &mem_sec);
+    Section *sec;
+    u8 *mem = emulator_get_addr(g, addr, size, &sec);
+    *err =
+        !mem || !sec->write || (sec->super && g->privilege_level == PRIV_USER);
+    if (!*err) ares_buf_write(mem, size, val);
+}
 
-    if (!mem_sec || !mem_sec->write ||
-        (mem_sec->super && g->privilege_level == PRIV_USER)) {
-        *err = true;
-        return;
-    }
+static u32 fetch(AresState *g, int size, bool *err) {
+    Section *sec;
+    u8 *mem = emulator_get_addr(g, g->pc, size, &sec);
+    *err = (g->pc & 1) || !mem || !sec->execute ||
+           (sec->super && g->privilege_level == PRIV_USER);
+    u32 inst = 0;
+    if (!*err) ares_buf_read(mem, size, &inst);
+    return inst;
+}
 
-    if (mem_sec->base == MMIO_BASE) {
-        *err = !mmio_write(g, addr - MMIO_BASE, size, val);
-        return;
-    } else if (!mem) {
-        *err = true;
-        return;
-    }
-
-    if (size == 1) {
-        mem[0] = val;
-    } else if (size == 2) {
-        mem[0] = val;
-        mem[1] = val >> 8;
-    } else if (size == 4) {
-        mem[0] = val;
-        mem[1] = val >> 8;
-        mem[2] = val >> 16;
-        mem[3] = val >> 24;
-    } else assert(!"Invalid size");
-    *err = false;
+void emulator_exit(AresState *g, int code) {
+    g->exit_code = code;
+    g->exited = true;
+#ifdef __wasm__
+    emu_exit();
+#endif
 }
 
 // ebreak only does a breakpoint if the emulator caller knows about it
@@ -153,7 +121,15 @@ void do_syscall(AresState *g) {
 
     g->reg_written = 0;
 
-    u32 param = g->regs[10];
+    if (!callsan_can_load(g, REG_A7)) return;
+    u32 syscall = g->regs[REG_A7];
+    // syscall 93 also uses a0, but a lot of out example code
+    // exits with a garbage errcode, so we intentionally not trigger callsan
+    // to avoid breaking that code
+    bool uses_a0 = syscall == 1 || syscall == 4 || syscall == 11 ||
+                   syscall == 34 || syscall == 35;
+    if (uses_a0 && !callsan_can_load(g, REG_A0)) return;
+    u32 param = g->regs[REG_A0];
     if (g->regs[17] == 1) {
         // print int
         char buffer[12];
@@ -194,7 +170,7 @@ void do_syscall(AresState *g) {
             putchar(((param >> i) & 1) ? '1' : '0');
         }
     } else if (g->regs[17] == 93 || g->regs[17] == 7 || g->regs[17] == 10) {
-        emu_exit();
+        emulator_exit(g, syscall == 93 ? (i32)param : 0);
     } else {
         g->runtime_error_params[0] = g->regs[17];
         g->runtime_error_type = ERROR_INVALID_ECALL;
@@ -305,7 +281,7 @@ static bool c_load_word(AresState *g, u32 rd, u32 rs1, u32 off) {
     if (!callsan_can_load(g, rs1)) return true;
 
     u32 addr = g->regs[rs1] + off;
-    g->regs[rd] = LOAD(g, addr, 4, &err);
+    u32 value = LOAD(g, addr, 4, &err);
     if (err) {
         g->runtime_error_params[0] = addr;
         g->runtime_error_type = ERROR_LOAD;
@@ -318,6 +294,7 @@ static bool c_load_word(AresState *g, u32 rd, u32 rs1, u32 off) {
         return true;
     }
 
+    g->regs[rd] = value;
     g->pc += 2;
     g->reg_written = rd;
     callsan_store(g, rd);
@@ -395,6 +372,7 @@ static bool emulate_compressed(AresState *g, u16 inst) {
             return true;
         }
         if (funct3 == 0b001) {  // c.jal
+            if (!callsan_check_sp(g)) return true;
             g->regs[REG_RA] = g->pc + 2;
             g->reg_written = REG_RA;
             callsan_store(g, REG_RA);
@@ -557,6 +535,7 @@ static bool emulate_compressed(AresState *g, u16 inst) {
                     return true;
                 }
                 if (!callsan_can_load(g, rd)) return true;
+                if (!callsan_check_sp(g)) return true;
                 u32 target = g->regs[rd] & ~1u;
 
                 g->regs[REG_RA] = g->pc + 2;
@@ -605,7 +584,7 @@ void emulate(AresState *g) {
         }
     }
 
-    u32 halfword = LOAD(g, g->pc, 2, &err);
+    u32 halfword = fetch(g, 2, &err);
     if (err) {
         g->runtime_error_params[0] = g->pc;
         g->runtime_error_type = ERROR_FETCH;
@@ -621,7 +600,7 @@ void emulate(AresState *g) {
         return;
     }
 
-    u32 inst = LOAD(g, g->pc, 4, &err);
+    u32 inst = fetch(g, 4, &err);
     if (err) {
         g->runtime_error_params[0] = g->pc;
         g->runtime_error_type = ERROR_FETCH;
@@ -646,7 +625,8 @@ void emulate(AresState *g) {
 
     u32 S1 = g->regs[rs1];
     u32 S2 = g->regs[rs2];
-    u32 *D = &g->regs[rd];
+    u32 discarded;
+    u32 *D = rd == 0 ? &discarded : &g->regs[rd];
 
     u32 opcode = extr(inst, 6, 0);
 
@@ -670,6 +650,7 @@ void emulate(AresState *g) {
 
     // JAL
     if (opcode == 0b1101111) {
+        if (rd == REG_RA && !callsan_check_sp(g)) return;
         *D = g->pc + 4;
         g->pc += jtype;
         g->reg_written = rd;
@@ -681,13 +662,14 @@ void emulate(AresState *g) {
     // JALR
     if (opcode == 0b1100111 && funct3 == 0b000) {
         if (!callsan_can_load(g, rs1)) return;
-        callsan_store(g, rd);
-        *D = g->pc + 4;
+        if (rd == REG_RA && !callsan_check_sp(g)) return;
         // this has to be checked before updating pc so that the highlighted pc
         // is correct
         if (rd == 0 && rs1 == 1) {  // jr ra/ret
             if (!callsan_ret(g)) return;
         }
+        callsan_store(g, rd);
+        *D = g->pc + 4;
         g->pc = (S1 + itype) & ~1;
         if (rd == 1) callsan_call(g);
         g->reg_written = rd;
@@ -717,11 +699,13 @@ void emulate(AresState *g) {
     if (opcode == 0b0000011) {
         if (!callsan_can_load(g, rs1)) return;
 
-        if (funct3 == 0b000) *D = sext(LOAD(g, S1 + itype, 1, &err), 8);
-        else if (funct3 == 0b001) *D = sext(LOAD(g, S1 + itype, 2, &err), 16);
-        else if (funct3 == 0b010) *D = LOAD(g, S1 + itype, 4, &err);
-        else if (funct3 == 0b100) *D = LOAD(g, S1 + itype, 1, &err);
-        else if (funct3 == 0b101) *D = LOAD(g, S1 + itype, 2, &err);
+        u32 value;
+        if (funct3 == 0b000) value = sext(LOAD(g, S1 + itype, 1, &err), 8);
+        else if (funct3 == 0b001)
+            value = sext(LOAD(g, S1 + itype, 2, &err), 16);
+        else if (funct3 == 0b010) value = LOAD(g, S1 + itype, 4, &err);
+        else if (funct3 == 0b100) value = LOAD(g, S1 + itype, 1, &err);
+        else if (funct3 == 0b101) value = LOAD(g, S1 + itype, 2, &err);
         else {
             g->runtime_error_type = ERROR_UNHANDLED_INSN;
             return;
@@ -737,6 +721,7 @@ void emulate(AresState *g) {
             return;
         }
 
+        *D = value;
         g->pc += 4;
         g->reg_written = rd;
         callsan_store(g, rd);
@@ -859,30 +844,32 @@ void emulate(AresState *g) {
                 do_sret(g);
                 return;
             }
-        } else {                    // all CSR ops
+        } else {  // all CSR ops
+            u32 csr = extr(inst, 31, 20);
+            if (funct3 >= 1 && funct3 <= 3 && !callsan_can_load(g, rs1)) return;
             if (funct3 == 0b001) {  // CSRRW
-                u32 old = rdcsr(g, itype);
-                wrcsr(g, itype, g->regs[rs1]);
-                g->regs[rd] = old;
+                u32 old = rdcsr(g, csr);
+                wrcsr(g, csr, g->regs[rs1]);
+                *D = old;
             } else if (funct3 == 0b010) {  // CSRRS
-                u32 old = rdcsr(g, itype);
-                if (rs1 != 0) wrcsr(g, itype, old | g->regs[rs1]);
-                g->regs[rd] = old;
+                u32 old = rdcsr(g, csr);
+                if (rs1 != 0) wrcsr(g, csr, old | g->regs[rs1]);
+                *D = old;
             } else if (funct3 == 0b011) {  // CSRRC
-                u32 old = rdcsr(g, itype);
-                if (rs1 != 0) wrcsr(g, itype, old & ~g->regs[rs1]);
-                g->regs[rd] = old;
+                u32 old = rdcsr(g, csr);
+                if (rs1 != 0) wrcsr(g, csr, old & ~g->regs[rs1]);
+                *D = old;
             } else if (funct3 == 0b101) {  // CSRRWI
-                g->regs[rd] = rdcsr(g, itype);
-                wrcsr(g, itype, rs1);      // used as imm
+                *D = rdcsr(g, csr);
+                wrcsr(g, csr, rs1);        // used as imm
             } else if (funct3 == 0b110) {  // CSRRSI
-                u32 old = rdcsr(g, itype);
-                if (rs1 != 0) wrcsr(g, itype, old | rs1);
-                g->regs[rd] = old;
+                u32 old = rdcsr(g, csr);
+                if (rs1 != 0) wrcsr(g, csr, old | rs1);
+                *D = old;
             } else if (funct3 == 0b111) {  // CSRRCI
-                u32 old = rdcsr(g, itype);
-                if (rs1 != 0) wrcsr(g, itype, old & ~rs1);
-                g->regs[rd] = old;
+                u32 old = rdcsr(g, csr);
+                if (rs1 != 0) wrcsr(g, csr, old & ~rs1);
+                *D = old;
             } else {
                 goto end;
             }

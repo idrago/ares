@@ -19,23 +19,17 @@ size_t strlen(const char *str);
 int memcmp(const void *s1, const void *s2, size_t n);
 void *memcpy(void *dest, const void *src, size_t n);
 void *memset(void *dest, int c, size_t n);
-extern void shadowstack_push();
-extern void shadowstack_pop();
 #define assert(cond)          \
     {                         \
         if (!(cond)) panic(); \
     }
 #else
 
-static inline void shadowstack_push() {}
-static inline void shadowstack_pop() {}
-
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define emu_exit() g->exited = true
 #endif
 
 // end is inclusive, like in Verilog
@@ -100,22 +94,20 @@ typedef struct Section Section;
 typedef struct {
     Section *section;
     size_t offset;
-    size_t elf_stidx;
 } LocalLabel;
 
 typedef enum RelocationKind {
-    RELOCATION_KIND_EXTERN,
-    RELOCATION_KIND_LOCAL_LABEL
+    RELOCATION_KIND_SYMBOL,
+    RELOCATION_KIND_TEMP,
 } RelocationKind;
 
 typedef struct {
     RelocationKind kind;
     u32 offset;
+    const char *sym;
+    size_t sym_len;
+    size_t local_label_ldx;
     i32 addend;
-    union {
-        Extern *symbol;
-        size_t local_label_idx;
-    };
     u32 type;
 } Relocation;
 ARES_ARRAY_TYPE(Relocation);
@@ -155,7 +147,7 @@ typedef struct AresState AresState;
 typedef const char *DeferredInsnCb(AresState *g, Parser *p, const char *opcode,
                                    size_t opcode_len);
 typedef const char *DeferredInsnReloc(AresState *g, const char *sym,
-                                      size_t sym_len);
+                                      size_t sym_len, i32 value);
 
 typedef struct DeferredInsn {
     Parser p;
@@ -189,6 +181,7 @@ typedef enum Error : u32 {
     ERROR_PROTECTION = 11,
     ERROR_INVALID_ECALL = 12,
     ERROR_CALLSAN_CALL_CLOBBERED = 13,
+    ERROR_CALLSAN_SP_INVALID = 14,
 } Error;
 
 ARES_ARRAY_TYPE(SectionPtr);
@@ -205,7 +198,7 @@ extern const char *const CSR_NAMES[];
 struct AresState;
 typedef struct AresState AresState;
 
-void assemble(AresState *g, const char *str, size_t len, bool allow_externs);
+void assemble(AresState *g, const char *str, size_t len, bool object);
 void emulate(AresState *g);
 bool resolve_symbol(AresState *g, const char *sym, size_t sym_len, bool global,
                     u32 *addr, Section **sec);
@@ -215,6 +208,7 @@ void free_runtime(AresState *g);
 u32 LOAD(AresState *g, u32 addr, int size, bool *err);
 bool pc_to_label_r(AresState *g, u32 pc, LabelData **ret, u32 *off);
 void get_addr_from_line_r(AresState *g, u32 line, u32 *start, u32 *end);
+void convert_endings(char *file, size_t *len);
 
 typedef enum Reg {
     REG_ZERO = 0,
